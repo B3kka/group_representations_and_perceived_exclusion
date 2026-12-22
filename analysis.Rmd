@@ -1,0 +1,510 @@
+---
+title: "Analysis of Perceived Exclusion"
+author: "Rebekka Q. Hjørnholm"
+date: "22/12/2026"
+---
+
+# Setup
+
+Load the packages used in the analysis.
+
+```{r setup, message=FALSE, warning=FALSE}
+install.packages("pacman")
+library(pacman)
+
+pacman::p_load(
+  tidyverse,
+  ggplot2,
+  rstatix,
+  Rmisc,
+  showtext
+)
+```
+
+# Load data
+
+Set the working directory and import all PsychoPy logfiles.
+
+```{r load-data}
+# Set working directory
+setwd("/work/cogsci_methods01_e26")
+
+# Find all files matching the logfile pattern
+files <- list.files(
+  path = "logfiles",
+  pattern = "*logfile_*",
+  full.names = TRUE
+)
+
+# Combine all logfiles into one data frame
+df_main <- purrr::map_dfr(files, readr::read_csv)
+```
+
+# Inspect data
+
+```{r inspect-data}
+head(df_main)
+glimpse(df_main)
+summary(df_main)
+```
+
+# Count participants
+
+```{r participant-count}
+n_distinct(df_main$participant_id)
+```
+
+# Check control statement ratings
+
+Calculate each participant's mean and maximum rating for the baseline
+(non-exclusionary) statements.
+
+```{r control-ratings}
+control_ratings <- df_main %>%
+  filter(condition == "baseline") %>%
+  group_by(participant_id) %>%
+  summarise(
+    mean_control = mean(rating),
+    max_control = max(rating),
+    .groups = "drop"
+  )
+
+control_ratings
+```
+
+# Clean data
+
+Identify participants who gave a maximum rating of 7 to the baseline
+statements, then exclude the participants used in the final analysis.
+
+```{r clean-data}
+control_ratings %>%
+  filter(max_control == 7)
+
+df_clean <- df_main %>%
+  filter(!participant_id %in% c(
+    "P10048",
+    "P39279",
+    "P35596",
+    "P58365",
+    "P45035",
+    "P36715"
+  ))
+```
+
+# Final sample size
+
+```{r final-sample-size}
+n_distinct(df_clean$participant_id)
+```
+
+# Participant information
+
+Summarise the age and native-language information for the final sample.
+
+```{r participant-information}
+participants <- df_clean %>%
+  distinct(participant_id, age, native_language)
+
+participants %>%
+  summarise(
+    N = n(),
+    mean_age = mean(age, na.rm = TRUE),
+    sd_age = sd(age, na.rm = TRUE),
+    min_age = min(age, na.rm = TRUE),
+    max_age = max(age, na.rm = TRUE)
+  )
+```
+
+# Calculate participant-level means
+
+Calculate each participant's mean rating in each condition.
+
+```{r participant-means}
+participant_means <- df_clean %>%
+  group_by(participant_id, condition) %>%
+  summarise(
+    mean_rating = mean(rating),
+    .groups = "drop"
+  )
+
+participant_means
+```
+
+# Descriptive statistics
+
+Calculate descriptive statistics for each condition.
+
+```{r descriptives}
+descriptives <- participant_means %>%
+  group_by(condition) %>%
+  summarise(
+    N = n(),
+    M = mean(mean_rating),
+    SD = sd(mean_rating),
+    Median = median(mean_rating),
+    Min = min(mean_rating),
+    Max = max(mean_rating),
+    .groups = "drop"
+  )
+
+descriptives
+```
+
+# Prepare paired data
+
+Reshape the data so that each participant has one mean rating for the positive
+and negative conditions. The difference score is calculated as negative minus
+positive.
+
+```{r paired-data}
+paired_data <- participant_means %>%
+  filter(condition %in% c("positive", "negative")) %>%
+  pivot_wider(
+    names_from = condition,
+    values_from = mean_rating
+  ) %>%
+  drop_na(positive, negative) %>%
+  mutate(
+    difference = negative - positive
+  )
+
+paired_data
+```
+
+Calculate the descriptive statistics for the paired scores.
+
+```{r paired-descriptives}
+paired_data %>%
+  summarise(
+    M_positive = mean(positive),
+    SD_positive = sd(positive),
+    M_negative = mean(negative),
+    SD_negative = sd(negative),
+    M_difference = mean(difference),
+    SD_difference = sd(difference)
+  )
+```
+
+# Statistical assumptions
+
+## Distribution of difference scores
+
+### Histogram
+
+```{r histogram}
+histogram <- ggplot(paired_data, aes(x = difference)) +
+  geom_histogram(
+    bins = 8,
+    fill = "black",
+    color = "black"
+  ) +
+  labs(
+    x = "Difference in perceived exclusion",
+    y = "Frequency"
+  ) +
+  theme_classic(
+    base_size = 18,
+    base_family = "Computer Modern"
+  ) +
+  theme(
+    axis.title = element_text(size = 18),
+    axis.text = element_text(size = 16)
+  )
+
+# Set resolution for high-resolution export
+showtext_opts(dpi = 300)
+
+ggsave(
+  filename = "histogram.png",
+  plot = histogram,
+  width = 6,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+# Restore resolution for RStudio
+showtext_opts(dpi = 96)
+
+print(histogram)
+```
+
+### Q-Q plot
+
+```{r qq-plot}
+qq_plot <- ggplot(paired_data, aes(sample = difference)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Theoretical Quantiles",
+    y = "Sample Quantiles"
+  ) +
+  theme_classic(
+    base_size = 18,
+    base_family = "Computer Modern"
+  ) +
+  theme(
+    axis.title = element_text(size = 18),
+    axis.text = element_text(size = 16)
+  )
+
+# Set resolution for high-resolution export
+showtext_opts(dpi = 300)
+
+ggsave(
+  filename = "qq_plot.png",
+  plot = qq_plot,
+  width = 6,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+# Restore resolution for RStudio
+showtext_opts(dpi = 96)
+
+print(qq_plot)
+```
+
+### Shapiro-Wilk test
+
+```{r shapiro-test}
+shapiro.test(paired_data$difference)
+```
+
+## Outlier inspection
+
+```{r outliers}
+ggplot(paired_data, aes(y = difference)) +
+  geom_boxplot(fill = "black") +
+  theme_classic(
+    base_size = 14,
+    base_family = "Computer Modern"
+  )
+
+paired_data %>%
+  rstatix::identify_outliers(difference)
+```
+
+# Inferential statistics
+
+## Wilcoxon signed-rank test
+
+```{r wilcoxon-test}
+wilcox.test(
+  paired_data$negative,
+  paired_data$positive,
+  paired = TRUE,
+  alternative = "two.sided",
+  exact = FALSE
+)
+```
+
+## Paired-samples t-test
+
+```{r paired-t-test}
+main_test <- t.test(
+  paired_data$negative,
+  paired_data$positive,
+  paired = TRUE,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+main_test
+```
+
+# Effect size
+
+Calculate Cohen's \(d_z\) using the mean and standard deviation of the
+difference scores.
+
+```{r effect-size}
+cohens_dz <- mean(paired_data$difference) /
+  sd(paired_data$difference)
+
+cohens_dz
+```
+
+# Font setup
+
+Load the Computer Modern font for the plots.
+
+```{r font-setup}
+font_add(
+  family = "Computer Modern",
+  regular = file.choose()
+)
+
+showtext_auto()
+```
+
+# Paired participant plot
+
+Prepare the data for plotting and calculate 95% within-subject confidence
+intervals.
+
+```{r paired-plot}
+showtext_auto()
+
+# Prepare data
+plot_means <- paired_data %>%
+  select(participant_id, positive, negative) %>%
+  pivot_longer(
+    cols = c(positive, negative),
+    names_to = "condition",
+    values_to = "mean_rating"
+  ) %>%
+  mutate(
+    condition = factor(
+      condition,
+      levels = c("positive", "negative")
+    )
+  )
+
+# Calculate 95% within-subject confidence intervals
+summary_ci <- Rmisc::summarySEwithin(
+  data = as.data.frame(plot_means),
+  measurevar = "mean_rating",
+  withinvars = "condition",
+  idvar = "participant_id",
+  conf.interval = 0.95
+)
+
+# Create the paired participant plot
+paired_plot <- ggplot(
+  plot_means,
+  aes(x = condition, y = mean_rating)
+) +
+
+  # Individual participant lines
+  geom_line(
+    aes(group = participant_id),
+    color = "grey65",
+    alpha = 0.45,
+    linewidth = 0.5
+  ) +
+
+  # Individual participant means
+  geom_point(
+    color = "grey55",
+    size = 2,
+    alpha = 0.65
+  ) +
+
+  # Connect overall condition means
+  geom_line(
+    data = summary_ci,
+    aes(group = 1),
+    color = "black",
+    linewidth = 0.9
+  ) +
+
+  # 95% within-subject confidence intervals
+  geom_errorbar(
+    data = summary_ci,
+    aes(
+      ymin = mean_rating - ci,
+      ymax = mean_rating + ci
+    ),
+    width = 0.05,
+    linewidth = 0.7,
+    color = "black"
+  ) +
+
+  # Overall condition means
+  geom_point(
+    data = summary_ci,
+    size = 3.5,
+    shape = 18,
+    color = "black"
+  ) +
+
+  # X-axis settings
+  scale_x_discrete(
+    labels = c("Positive in-group", "Negative out-group"),
+    expand = expansion(add = 0.35)
+  ) +
+
+  # Y-axis settings
+  scale_y_continuous(
+    breaks = seq(3, 7, 0.5)
+  ) +
+
+  coord_cartesian(ylim = c(3, 7)) +
+
+  # Axis labels
+  labs(
+    x = "Group representation",
+    y = "Mean perceived exclusion rating"
+  ) +
+
+  # Font and theme
+  theme_classic(
+    base_size = 14,
+    base_family = "Computer Modern"
+  ) +
+
+  theme(
+    aspect.ratio = 0.8,
+    legend.position = "none",
+
+    axis.title.x = element_text(
+      size = 16,
+      margin = margin(t = 12)
+    ),
+
+    axis.title.y = element_text(
+      size = 16,
+      margin = margin(r = 12)
+    ),
+
+    axis.text.x = element_text(
+      size = 12,
+      color = "black"
+    ),
+
+    axis.text.y = element_text(
+      size = 12,
+      color = "black"
+    ),
+
+    axis.line = element_line(
+      linewidth = 0.5
+    ),
+
+    axis.ticks = element_line(
+      linewidth = 0.4
+    ),
+
+    panel.grid.major.y = element_line(
+      color = "grey92",
+      linewidth = 0.3
+    ),
+
+    plot.margin = margin(15, 20, 15, 15)
+  )
+
+# Display the plot
+print(paired_plot)
+
+# Set resolution for high-resolution export
+showtext_opts(dpi = 300)
+
+# Save high-resolution image
+ggsave(
+  filename = "paired_participant_plot.png",
+  plot = paired_plot,
+  width = 6,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+# Restore resolution for RStudio
+showtext_opts(dpi = 96)
+```
